@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plantação de girassóis</title>
+<meta name="description" content="Abra e olhe para o céu">
+<meta property="og:title" content="Uma plantação de girassóis pra você">
+<meta property="og:description" content="Abra e olhe para o céu">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #f0a858; }
+  canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; cursor: pointer; touch-action: manipulation; }
+  #dica, #refazer {
+    position: fixed; bottom: max(22px, env(safe-area-inset-bottom));
+    font: 500 15px/1.3 Georgia, "Times New Roman", serif; color: #fff3d2;
+  }
+  #dica {
+    left: 24px; right: 190px; margin: 0; pointer-events: none;
+    text-shadow: 0 1px 8px #1a1405, 0 0 2px #1a1405; opacity: 0; transition: opacity 1.2s;
+  }
+  #dica.on { opacity: 1; }
+  #refazer {
+    right: 20px; padding: 11px 18px; cursor: pointer;
+    background: rgba(35, 28, 8, .62); border: 1px solid rgba(255, 226, 150, .45); border-radius: 999px;
+  }
+  #refazer:hover { background: rgba(70, 52, 10, .8); }
+  #refazer:focus-visible { outline: 3px solid #ffd95a; outline-offset: 3px; }
+</style>
+</head>
+<body>
+<canvas id="c" role="img" aria-label="Campo de girassóis ao pôr do sol, com pássaros formando no céu a frase: Eu te amo, minha Emi"></canvas>
+<p id="dica">Toque no campo para plantar um girassol</p>
+<button id="refazer" type="button">Desenhar de novo</button>
+
+<script>
+(() => {
+'use strict';
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const dica = document.getElementById('dica');
+const parado = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const TAU = Math.PI * 2, OURO = Math.PI * (3 - Math.sqrt(5));
+
+/* ---------- utilidades ---------- */
+let seed = 7;
+const rnd = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const entre = (a, b) => a + (b - a) * rnd();
+const lim = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
+const suave = (a, b, v) => { v = lim((v - a) / (b - a)); return v * v * (3 - 2 * v); };
+const tela = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.ceil(w)); c.height = Math.max(1, Math.ceil(h)); return c; };
+const hash = (x, y) => { let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) | 0;
+  n = Math.imul(n ^ n >>> 13, 1274126177); return ((n ^ n >>> 16) >>> 0) / 4294967296; };
+function ruido(x, y) {
+  const xi = Math.floor(x), yi = Math.floor(y), a = x - xi, b = y - yi;
+  const u = a * a * (3 - 2 * a), v = b * b * (3 - 2 * b);
+  const p = hash(xi, yi), q = hash(xi + 1, yi), r = hash(xi, yi + 1), s = hash(xi + 1, yi + 1);
+  return p + (q - p) * u + (r - p) * v + (p - q - r + s) * u * v;
+}
+function fbm(x, y, n) { let s = 0, a = .5; for (let i = 0; i < n; i++) { s += a * ruido(x, y); x = x * 2.03 + 17; y = y * 2.03 + 31; a *= .5; } return s; }
+
+/* ---------- a flor ---------- */
+function petala(g, ang, r0, comp, larg, cores, torta) {
+  g.save(); g.rotate(ang); g.translate(r0, 0);
+  const forma = new Path2D();
+  forma.moveTo(0, -larg * .22);
+  forma.bezierCurveTo(comp * .25, -larg * .68, comp * .68, -larg * .55, comp, torta);
+  forma.bezierCurveTo(comp * .7, larg * .55, comp * .25, larg * .68, 0, larg * .22);
+  const gr = g.createLinearGradient(0, 0, comp, 0);
+  gr.addColorStop(0, cores[0]); gr.addColorStop(.38, cores[1]); gr.addColorStop(1, cores[2]);
+  g.shadowColor = 'rgba(95,40,0,.5)'; g.shadowBlur = 9; g.shadowOffsetY = 2;
+  g.fillStyle = gr; g.fill(forma); g.shadowColor = 'transparent';
+  g.clip(forma);
+  g.lineWidth = 1.3;
+  for (let i = -3; i <= 3; i++) {
+    g.strokeStyle = i % 2 ? 'rgba(186,92,0,.25)' : 'rgba(255,243,160,.32)';
+    g.beginPath(); g.moveTo(0, i * larg * .05);
+    g.quadraticCurveTo(comp * .5, i * larg * .19, comp * .97, torta + i * larg * .03); g.stroke();
+  }
+  g.restore();
+}
+function criarFlor() {
+  const c = tela(512, 512), g = c.getContext('2d');
+  g.translate(256, 256);
+  const disco = entre(88, 104), giro = rnd() * TAU;
+  const aneis = [
+    [22, 1.00, ['#a84a00', '#e08a00', '#f5b013'], 50],
+    [21, .95, ['#c25c00', '#f7a305', '#ffc928'], 50],
+    [18, .84, ['#cf6a00', '#ffb60d', '#ffdf4c'], 47]
+  ];
+  aneis.forEach(([n, k, cores, larg], j) => {
+    for (let i = 0; i < n; i++) {
+      const a = giro + (i + j * .37) / n * TAU + entre(-.07, .07);
+      petala(g, a, disco * .78, (246 - disco * .78) * k * entre(.88, 1), larg * entre(.85, 1.12), cores, entre(-9, 9));
+    }
+  });
+  // sombra do miolo sobre as pétalas
+  let gr = g.createRadialGradient(0, 0, disco * .8, 0, 0, disco * 1.45);
+  gr.addColorStop(0, 'rgba(90,35,0,.75)'); gr.addColorStop(1, 'rgba(120,50,0,0)');
+  g.fillStyle = gr; g.beginPath(); g.arc(0, 0, disco * 1.45, 0, TAU); g.fill();
+  gr = g.createRadialGradient(0, 0, 0, 0, 0, disco);
+  gr.addColorStop(0, '#4a4013'); gr.addColorStop(.35, '#38200b'); gr.addColorStop(.75, '#2a1306'); gr.addColorStop(1, '#5c2c06');
+  g.fillStyle = gr; g.beginPath(); g.arc(0, 0, disco, 0, TAU); g.fill();
+  // sementes em espiral de Fibonacci, como na flor de verdade
+  const N = 950;
+  for (let i = 0; i < N; i++) {
+    const f = Math.sqrt(i / N), a = i * OURO, r = disco * 1.03 * f, x = Math.cos(a) * r, y = Math.sin(a) * r;
+    const t = 1.3 + f * 1.9, b = rnd();
+    g.fillStyle = f < .34 ? `hsl(${54 + b * 14} 48% ${27 + b * 15}%)`
+      : f < .7 ? `hsl(${22 + b * 10} 60% ${11 + b * 13}%)`
+      : `hsl(${27 + b * 13} 88% ${25 + (f - .7) * 85 + b * 12}%)`;
+    g.beginPath(); g.arc(x, y, t, 0, TAU); g.fill();
+    if (f > .3) { g.fillStyle = `rgba(255,205,110,${.12 + .3 * b * f})`; g.beginPath(); g.arc(x - t * .3, y - t * .4, t * .35, 0, TAU); g.fill(); }
+  }
+  // luz dourada por cima, sombra suave por baixo
+  g.globalCompositeOperation = 'source-atop';
+  gr = g.createLinearGradient(60, -250, -40, 250);
+  gr.addColorStop(0, 'rgba(255,240,150,.30)'); gr.addColorStop(.45, 'rgba(255,200,80,0)'); gr.addColorStop(1, 'rgba(120,40,0,.36)');
+  g.fillStyle = gr; g.fillRect(-256, -256, 512, 512);
+  return c;
+}
+function criarFolha() {
+  const c = tela(256, 200), g = c.getContext('2d');
+  const f = new Path2D('M4 100 C22 40 70 8 128 28 C180 46 220 78 252 112 C205 134 170 168 118 176 C62 184 22 150 4 100Z');
+  const h = entre(82, 98);
+  let gr = g.createLinearGradient(40, 10, 120, 190);
+  gr.addColorStop(0, `hsl(${h - 14} 52% 45%)`); gr.addColorStop(.5, `hsl(${h} 47% 29%)`); gr.addColorStop(1, `hsl(${h + 10} 48% 17%)`);
+  g.fillStyle = gr; g.fill(f); g.save(); g.clip(f);
+  g.strokeStyle = 'rgba(214,226,130,.55)'; g.lineWidth = 3.5;
+  g.beginPath(); g.moveTo(4, 100); g.quadraticCurveTo(130, 92, 252, 112); g.stroke();
+  g.lineWidth = 1.6; g.strokeStyle = 'rgba(214,226,130,.36)';
+  for (let i = 0; i < 6; i++) { const x = 24 + i * 34;
+    g.beginPath(); g.moveTo(x, 98); g.quadraticCurveTo(x + 24, 66, x + 62, 26 + i * 6); g.stroke();
+    g.beginPath(); g.moveTo(x, 98); g.quadraticCurveTo(x + 24, 134, x + 54, 180 - i * 5); g.stroke(); }
+  g.restore();
+  return c;
+}
+// versões menores, com a névoa dourada da distância
+const NIVEIS = [[1, 0], [.5, .04], [.25, .10], [.125, .2], [.0625, .3]];
+function niveis(src) {
+  let ant = src;
+  return NIVEIS.map(([k, nevoa]) => {
+    const c = tela(src.width * k, src.height * k), g = c.getContext('2d');
+    g.imageSmoothingQuality = 'high'; g.drawImage(ant, 0, 0, c.width, c.height); ant = c;
+    if (!nevoa) return c;
+    const t = tela(c.width, c.height), h = t.getContext('2d');
+    h.drawImage(c, 0, 0); h.globalCompositeOperation = 'source-atop';
+    h.fillStyle = `rgba(255,186,84,${nevoa})`; h.fillRect(0, 0, t.width, t.height);
+    return t;
+  });
+}
+const nivel = px => px > 230 ? 0 : px > 115 ? 1 : px > 56 ? 2 : px > 27 ? 3 : 4;
+const FLORES = Array.from({ length: 6 }, () => niveis(criarFlor()));
+const FOLHAS = Array.from({ length: 3 }, () => niveis(criarFolha()));
+
+/* ---------- cenário ---------- */
+let W, H, dpr, hor, A, B, D, sol, ceu, nuvens, fundo, longe, brilho, plantas, polen, petalas, aves, inicio = 0, agora = 0;
+let ponteiro = { x: -9999, y: 0, v: 0 };
+
+function pintarCeu() {
+  ceu = tela(W, H); const g = ceu.getContext('2d');
+  let gr = g.createLinearGradient(0, 0, 0, hor);
+  [[0, '#3f6f9f'], [.3, '#86a5b6'], [.56, '#e6bf98'], [.78, '#ffb562'], [1, '#ffdc8c']].forEach(s => gr.addColorStop(...s));
+  g.fillStyle = gr; g.fillRect(0, 0, W, hor + 2);
+  const R = Math.max(W, H) * .62;
+  gr = g.createRadialGradient(sol.x, sol.y, 0, sol.x, sol.y, R);
+  gr.addColorStop(0, 'rgba(255,246,200,.95)'); gr.addColorStop(.12, 'rgba(255,222,130,.7)'); gr.addColorStop(.4, 'rgba(255,170,80,.28)'); gr.addColorStop(1, 'rgba(255,150,70,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, W, hor + 2);
+  g.shadowColor = '#fff2b8'; g.shadowBlur = 50; g.fillStyle = '#fffbe4';
+  g.beginPath(); g.arc(sol.x, sol.y, sol.r, 0, TAU); g.fill();
+}
+function pintarNuvens() {
+  const w = 720, h = 300; nuvens = tela(w, h);
+  const g = nuvens.getContext('2d'), im = g.createImageData(w, h), d = im.data;
+  const asp = W * 1.16 / hor, sx = (sol.x / W + .08) / 1.16;
+  for (let y = 0; y < h; y++) {
+    const f = y / h, k = 1 / (1.12 - f);
+    for (let x = 0; x < w; x++) {
+      const fx = x / w, u = (fx - .5) * asp * k * 1.25 + 40, v = k * 2.6 + 9;
+      const n = fbm(u, v, 5), dens = suave(.47, .68, n);
+      if (dens < .01) continue;
+      const m = fbm(u + (sx - fx) * .35, v + .16, 4);
+      const luz = lim(.55 + (n - m) * 3.2 - dens * .22 + .35 * Math.exp(-Math.pow((fx - sx) * 3.2, 2)));
+      const q = suave(.2, .95, f), i = (y * w + x) * 4;
+      d[i] = 150 + 105 * luz + 12 * q; d[i + 1] = 132 + 98 * luz - 12 * q; d[i + 2] = 152 + 40 * luz - 62 * q;
+      d[i + 3] = 255 * dens * .86 * (1 - suave(.86, 1, f));
+    }
+  }
+  g.putImageData(im, 0, 0);
+}
+function pintarFundo() {
+  fundo = tela(W, H); const g = fundo.getContext('2d');
+  [[.085, 2.2, '#d99a72', '#f2bd80', 3], [.052, 3.4, '#a88455', '#dba964', 23], [.026, 6, '#6d6a35', '#a88b45', 51]].forEach(([alt, fr, c1, c2, o]) => {
+    const gr = g.createLinearGradient(0, hor - H * alt * 1.3, 0, hor);
+    gr.addColorStop(0, c1); gr.addColorStop(1, c2); g.fillStyle = gr;
+    g.beginPath(); g.moveTo(0, hor + 6);
+    for (let x = 0; x <= W + 3; x += 3) g.lineTo(x, hor - H * alt * (.25 + 1.1 * fbm(x / Math.max(W, 700) * fr + o, o, 3)));
+    g.lineTo(W, hor + 6); g.fill();
+  });
+  // linha de árvores ao longe
+  for (let x = -10; x < W + 10; x += entre(3, 9)) {
+    const m = fbm(x / 130, 88, 3); if (m < .4) continue;
+    const r = H * .017 * entre(.5, 1.1) * suave(.36, .7, m) + 2;
+    g.fillStyle = `hsl(${entre(62, 82)} 36% ${entre(22, 30)}%)`;
+    g.beginPath(); g.ellipse(x, hor - r * .7, r * .8, r * 1.15, 0, 0, TAU); g.fill();
+  }
+  const gr = g.createLinearGradient(0, hor, 0, H);
+  gr.addColorStop(0, '#b99a35'); gr.addColorStop(.1, '#7d822c'); gr.addColorStop(.38, '#3a5520'); gr.addColorStop(1, '#13230d');
+  g.fillStyle = gr; g.fillRect(0, hor, W, H - hor);
+}
+function novaPlanta(x, z, nasc) {
+  const s = 1 / z;
+  return { x, z, nasc, d: D * s * entre(.8, 1.12), dy: entre(-.17, .09) * (B - A) * s,
+    base: hor + B * s, topo: hor + A * s, tipo: rnd() * FLORES.length | 0, giro: entre(-.4, .4),
+    sx: entre(.76, 1), sy: entre(.86, 1), curva: entre(-.13, .13), fase: rnd() * TAU, lado: rnd() < .5 ? 1 : -1,
+    folhas: [0, 1, 2, 3].map(i => ({ t: .3 + i * .16 + entre(-.04, .04), tipo: rnd() * FOLHAS.length | 0, k: entre(.62, .95) * (1.08 - i * .1), a: entre(-.35, .3) })) };
+}
+function semear() {
+  plantas = [];
+  longe = tela(W * dpr, H * dpr); const g = longe.getContext('2d'); g.scale(dpr, dpr);
+  const filas = []; for (let z = 1; D / z > 2.6; z *= z < 4 ? 1.19 : 1.13) filas.push(z);
+  const perto = filas.filter(z => D / z >= 15).length;
+  for (let i = filas.length - 1; i >= 0; i--) {
+    const z = filas[i], passo = D / z * (i < 3 ? 1.32 : 1.12);
+    const nasc = 1.3 + (perto - i) / perto * 3.2;
+    for (let x = -passo * rnd(); x < W + passo; x += passo * entre(.82, 1.18)) {
+      const p = novaPlanta(x, z * entre(.97, 1.03), nasc + rnd() * .7);
+      if (i < perto) plantas.push(p);
+      else {
+        const im = FLORES[p.tipo][4], y = p.topo + p.dy * .5;
+        g.fillStyle = 'rgba(86,100,34,.75)'; g.fillRect(p.x - p.d * .4, y, p.d * .8, p.d * 1.1);
+        g.drawImage(im, p.x - p.d / 2, y - p.d * .45, p.d, p.d * .9);
+      }
+    }
+  }
+  // girassóis altos que emolduram a cena
+  const largo = W > H;
+  (largo ? [[.075, .80, -.27], [.925, .77, -.33], [.235, .93, -.13], [.80, .95, -.1]] : [[.1, .84, -.25], [.93, .8, -.33]]).forEach(([fx, z, dy], i) => {
+    const p = novaPlanta(W * fx, z, 4.3 + i * .25);
+    p.dy = dy * H; p.d = D / z * 1.02; p.sx = .94; p.sy = .98; p.curva = fx < .5 ? .07 : -.07; plantas.push(p);
+  });
+  plantas.sort((a, b) => b.z - a.z);
+}
+/* ---------- a frase escrita pelos pássaros ---------- */
+const FRASE = ['EU TE AMO', 'MINHA EMI'];
+// cada letra: largura e traços, em uma caixa de altura 1
+const curva = (n, a0, a1, cx, cy, rx, ry) => Array.from({ length: n + 1 }, (_, i) => { const a = a0 + (a1 - a0) * i / n; return [cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]; });
+const LETRAS = {
+  E: [.56, [[[.56, 0], [0, 0], [0, 1], [.56, 1]], [[.12, .5], [.48, .5]]]],
+  U: [.64, [[[0, 0], ...curva(14, Math.PI, 0, .32, .67, .32, .33), [.64, 0]]]],
+  T: [.66, [[[0, 0], [.66, 0]], [[.33, .12], [.33, 1]]]],
+  A: [.74, [[[0, 1], [.37, 0], [.74, 1]], [[.2, .66], [.54, .66]]]],
+  M: [.84, [[[0, 1], [0, 0], [.42, .62], [.84, 0], [.84, 1]]]],
+  O: [.76, [curva(32, -Math.PI / 2, Math.PI * 1.5, .38, .5, .38, .5)]],
+  I: [0, [[[0, 0], [0, 1]]]],
+  N: [.64, [[[0, 1], [0, 0], [.64, 1], [.64, 0]]]],
+  H: [.64, [[[0, 0], [0, 1]], [[.64, 0], [.64, 1]], [[.12, .5], [.52, .5]]]]
+};
+function formarFrase() {
+  const vao = .46, larg = l => [...l].reduce((n, c) => n + (c === ' ' ? .5 : LETRAS[c][0] + vao), -vao);
+  const h = Math.min(H * .092, W * .9 / Math.max(...FRASE.map(larg))), passo = 1 / 9, lista = [];
+  FRASE.forEach((linha, li) => {
+    let x = W / 2 - larg(linha) * h / 2; const y = H * .055 + li * h * 1.5;
+    for (const c of linha) {
+      if (c === ' ') { x += .5 * h; continue; }
+      for (const tr of LETRAS[c][1]) {
+        const seg = tr.slice(1).map((p, i) => Math.hypot(p[0] - tr[i][0], p[1] - tr[i][1]));
+        const total = seg.reduce((a, b) => a + b, 0), n = Math.max(1, Math.round(total / passo));
+        const fechado = c === 'O';
+        for (let k = 0; k < n + (fechado ? 0 : 1); k++) {
+          let d = total * k / n, i = 0; while (i < seg.length - 1 && d > seg[i]) d -= seg[i++];
+          const q = d / seg[i], a = tr[i], b = tr[i + 1];
+          lista.push({ x: x + (a[0] + (b[0] - a[0]) * q) * h, y: y + (a[1] + (b[1] - a[1]) * q) * h,
+            t: h * passo * entre(.5, .6), f: rnd() * TAU, ox: -entre(40, W * .35), oy: entre(H * .05, hor * .85), arco: entre(-.16, .16) * H });
+        }
+      }
+      x += (LETRAS[c][0] + vao) * h;
+    }
+  });
+  lista.forEach((a, i) => a.sai = 2 + i / lista.length * 5.5 + rnd() * .5);
+  return lista;
+}
+function montar() {
+  seed = 20261;
+  dpr = Math.min(devicePixelRatio || 1, 1.75);
+  W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr;
+  hor = Math.round(H * .43); A = H * .29; B = H * .98; D = Math.min(H, W * 1.25) * .29;
+  sol = { x: W * (W > H ? .62 : .56), y: hor - H * .1, r: Math.min(W, H) * .038 };
+  pintarCeu(); pintarNuvens(); pintarFundo(); semear();
+  brilho = tela(W / 4, H / 4); const g = brilho.getContext('2d'); g.scale(.25, .25);
+  const gr = g.createRadialGradient(sol.x, sol.y, 0, sol.x, sol.y, Math.max(W, H) * .6);
+  gr.addColorStop(0, 'rgba(255,205,110,.62)'); gr.addColorStop(.3, 'rgba(255,165,65,.26)'); gr.addColorStop(1, 'rgba(255,130,40,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  polen = Array.from({ length: W > 700 ? 70 : 38 }, () => ({ x: rnd() * W, y: entre(hor * .8, H), r: entre(.7, 2.6), v: entre(5, 20), f: rnd() * TAU }));
+  petalas = Array.from({ length: 9 }, () => ({ x: rnd() * W, y: entre(hor * .5, H * .9), v: entre(24, 52), vy: entre(2, 9), f: rnd() * TAU, t: entre(5, 11) }));
+  aves = formarFrase();
+}
+
+/* ---------- desenho quadro a quadro ---------- */
+const crescer = t => { if (t <= 0) return 0; if (t >= 1) return 1; const u = t - 1; return 1 + 2.1 * u * u * u + 1.1 * u * u; };
+
+function desenharPlanta(p, t) {
+  const idade = t - p.nasc; if (idade <= 0) return;
+  const caule = 1 - Math.pow(1 - lim(idade / 1.3), 3), flor = crescer((idade - .75) / 1.1);
+  const alt = (p.base - p.topo - p.dy) * caule;
+  // rajadas que atravessam o campo como ondas
+  const onda = Math.sin(t * .9 - p.x / W * 5 + p.z * .5), v = .5 + .5 * Math.sin(t * .31 - p.x / W * 2.4);
+  let vento = (onda * .55 + .3) * (.35 + v) * .085 + Math.sin(t * 2.1 + p.fase) * .011;
+  const dist = p.x - ponteiro.x, dd = Math.hypot(dist, p.topo - ponteiro.y);
+  if (dd < 210) vento += Math.sign(dist || 1) * (1 - dd / 210) * .1 * ponteiro.v;
+  const hx = p.x + (p.curva + vento) * alt, hy = p.base - alt;
+  const cx = p.x + p.curva * alt * .15, cy = p.base - alt * .6;
+  const esp = Math.max(1, p.d * .058);
+  const topoY = Math.min(p.base, H + 20);
+
+  if (hy < H + p.d) {
+    const n = nivel(p.d * dpr);
+    const g = ctx.createLinearGradient(0, hy, 0, topoY);
+    g.addColorStop(0, n > 2 ? '#a5a544' : '#93a83f'); g.addColorStop(.4, n > 2 ? '#75832f' : '#55752a'); g.addColorStop(1, '#22391a');
+    ctx.strokeStyle = g; ctx.lineWidth = esp; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(p.x, p.base); ctx.quadraticCurveTo(cx, cy, hx, hy); ctx.stroke();
+    if (n < 2) { ctx.strokeStyle = 'rgba(240,235,140,.38)'; ctx.lineWidth = esp * .2;
+      const o = (sol.x > p.x ? 1 : -1) * esp * .3;
+      ctx.beginPath(); ctx.moveTo(p.x + o, p.base); ctx.quadraticCurveTo(cx + o, cy, hx + o, hy); ctx.stroke(); }
+    for (let i = 0; i < 4; i++) {
+      const f = p.folhas[i], q = f.t, u = 1 - q, ab = lim((idade - q * 1.1) / .8); if (!ab) continue;
+      const x = u * u * p.x + 2 * u * q * cx + q * q * hx, y = u * u * p.base + 2 * u * q * cy + q * q * hy;
+      const L = p.d * f.k * ab; if (y - L > H) continue;
+      const lado = (i % 2 ? 1 : -1) * p.lado;
+      ctx.save(); ctx.translate(x, y); ctx.scale(lado, 1);
+      ctx.rotate(f.a + vento * 1.6 * lado + Math.sin(t * 1.7 + p.fase + i) * .04);
+      ctx.drawImage(FOLHAS[f.tipo][nivel(L * 2 * dpr)], 0, -L * .39, L, L * .78);
+      ctx.restore();
+    }
+  }
+  if (flor > 0) {
+    const im = FLORES[p.tipo][nivel(p.d * dpr)], s = p.d * flor;
+    ctx.save(); ctx.translate(hx, hy); ctx.rotate(p.giro + vento * 1.5);
+    ctx.scale(p.sx, p.sy); ctx.drawImage(im, -s / 2, -s / 2, s, s); ctx.restore();
+  }
+}
+function quadro(t) {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.globalAlpha = 1;
+  ctx.drawImage(ceu, 0, 0);
+  ctx.globalAlpha = suave(.1, 2, t);
+  ctx.drawImage(nuvens, -W * .08 + Math.sin(t * .012) * W * .07, 0, W * 1.16, hor);
+  ctx.globalAlpha = 1;
+  // pássaros
+  ctx.strokeStyle = '#24130f'; ctx.lineWidth = Math.max(1.5, aves[0].t * .5); ctx.lineJoin = ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (const a of aves) {
+    const u = lim((t - a.sai) / 4.2); if (!u) continue;
+    const e = 1 - Math.pow(1 - u, 3), solto = 1 - e;
+    // já em formação, a frase ondula de leve como um bando no vento
+    const x = a.x + (a.ox - a.x) * solto + Math.sin(t * .5) * 5 + Math.sin(t * 1.1 + a.f) * .5;
+    const y = a.y + (a.oy - a.y) * solto + Math.sin(e * Math.PI) * a.arco + Math.sin(t * .9 - a.x * .008) * 3.5;
+    const T = a.t * (1 + solto * .7), w = Math.sin(t * (6 + solto * 5) + a.f) * T * .5;
+    ctx.moveTo(x - T, y - w); ctx.quadraticCurveTo(x - T * .4, y - w * .4 - T * .3, x, y);
+    ctx.quadraticCurveTo(x + T * .4, y - w * .4 - T * .3, x + T, y - w);
+  }
+  ctx.stroke();
+  ctx.drawImage(fundo, 0, 0);
+  // o campo distante se revela do sol para os lados
+  const rev = suave(.5, 2.4, t);
+  if (rev < 1) { ctx.save(); ctx.beginPath(); ctx.ellipse(sol.x, hor, W * rev + 1, H * rev + 1, 0, 0, TAU); ctx.clip(); ctx.globalAlpha = rev; }
+  ctx.drawImage(longe, 0, 0, W, H);
+  if (rev < 1) ctx.restore();
+  let nevoa = false;
+  for (const p of plantas) {
+    if (!nevoa && D / p.z > 46) { nevoa = true; // véu de luz entre o fundo e a frente
+      ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = .55; ctx.drawImage(brilho, 0, 0, W, H);
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; }
+    desenharPlanta(p, t);
+  }
+  const s = ctx.createLinearGradient(0, H * .66, 0, H);
+  s.addColorStop(0, 'rgba(18,24,6,0)'); s.addColorStop(1, 'rgba(18,24,6,.62)');
+  ctx.fillStyle = s; ctx.fillRect(0, H * .66, W, H * .34);
+  ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = .8 + .06 * Math.sin(t * .5);
+  ctx.drawImage(brilho, 0, 0, W, H);
+  // pólen iluminado
+  ctx.fillStyle = '#ffe79a';
+  for (const q of polen) {
+    const x = (q.x + t * q.v) % (W + 20) - 10, y = q.y + Math.sin(t * .6 + q.f) * 18;
+    const a = (.35 + .35 * Math.sin(t * 1.3 + q.f * 3)) * suave(3, 6, t);
+    ctx.globalAlpha = a * .22; ctx.beginPath(); ctx.arc(x, y, q.r * 3.4, 0, TAU); ctx.fill();
+    ctx.globalAlpha = a; ctx.beginPath(); ctx.arc(x, y, q.r, 0, TAU); ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  // pétalas soltas
+  ctx.globalAlpha = suave(4.5, 6, t);
+  for (const q of petalas) {
+    const x = (q.x + t * q.v) % (W + 60) - 30, y = (q.y + t * q.vy) % (H * 1.05) + Math.sin(t * 1.1 + q.f) * 20;
+    if (y < hor * .3) continue;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(t * .8 + q.f); ctx.scale(1, .35 + .65 * Math.abs(Math.sin(t * 1.4 + q.f)));
+    ctx.fillStyle = '#ffc526'; ctx.beginPath(); ctx.moveTo(-q.t, 0);
+    ctx.quadraticCurveTo(0, -q.t * .62, q.t, 0); ctx.quadraticCurveTo(0, q.t * .62, -q.t, 0); ctx.fill(); ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* ---------- interação ---------- */
+let extras = 0;
+function plantar(x, y) {
+  const z = lim(A / Math.max(y - hor, 1), .85, D / 24);
+  if (y < hor || extras >= 80) return;
+  const p = novaPlanta(x, z, parado ? -99 : agora); p.dy = y - p.topo; p.x = x - p.curva * (p.base - y); extras++;
+  const i = plantas.findIndex(q => q.z < z);
+  plantas.splice(i < 0 ? plantas.length : i, 0, p);
+  dica.classList.remove('on');
+  if (parado) quadro(60);
+}
+cv.addEventListener('pointerdown', e => plantar(e.clientX, e.clientY));
+cv.addEventListener('pointermove', e => { ponteiro.x = e.clientX; ponteiro.y = e.clientY; ponteiro.alvo = 1; });
+cv.addEventListener('pointerleave', () => { ponteiro.alvo = 0; });
+let temp1, temp2;
+function mostrarDica() {
+  clearTimeout(temp1); clearTimeout(temp2); dica.classList.remove('on');
+  temp1 = setTimeout(() => dica.classList.add('on'), parado ? 0 : 12500);
+  temp2 = setTimeout(() => dica.classList.remove('on'), 21000);
+}
+function recomecar() { extras = 0; semear(); inicio = performance.now(); mostrarDica(); if (parado) quadro(60); }
+document.getElementById('refazer').addEventListener('click', recomecar);
+let espera;
+addEventListener('resize', () => { clearTimeout(espera); espera = setTimeout(() => {
+  if (innerWidth === W && Math.abs(innerHeight - H) < 90) return;
+  extras = 0; montar(); if (parado) quadro(60); }, 180); });
+
+montar(); inicio = performance.now(); mostrarDica();
+if (parado) quadro(60);
+else requestAnimationFrame(function passo(n) {
+  agora = Math.max(0, (n - inicio) / 1000);
+  ponteiro.v += ((ponteiro.alvo || 0) - ponteiro.v) * .06;
+  quadro(agora); requestAnimationFrame(passo);
+});
+})();
+</script>
+</body>
+</html>
